@@ -1,0 +1,14 @@
+{
+  "name": "footballpicks",
+  "account_id": "2e1f77141eea674e296f8cd6b1738556",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "routes": [{ "pattern": "footballpicks.ridgelineva.com", "custom_domain": true }],
+  "observability": { "enabled": true }
+}

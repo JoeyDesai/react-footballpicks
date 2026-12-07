@@ -1,58 +1,43 @@
-# Getting the picks site running again
+# Running the picks website
 
-In December 2026 attackers broke into the picks server through the Vite **dev server**, which was serving the website to the internet. The fix is to never run the dev server on the server again. You have two ways to get the website back up. Pick one.
+The website must be served as plain files, never by the Vite dev server (`npm run dev`, `npm run preview` or `vite`). There are two ways to do that. Pick one. The API (`fpapi.jasetheace.com`) keeps running on your server with pm2 either way.
 
-Both ways need the cleanup in step 1 first.
+## Option A: Joey hosts the website (easiest)
 
-## 1. Clean up the server (do this first, either way)
+Joey already runs the website on his Cloudflare account at https://footballpicks.ridgelineva.com. It talks to your API just like the old site did. Your API and database stay on your server, exactly as they are now.
 
-1. **Stop the Vite dev server for good.** Find it with `pm2 list` (or `ps aux | grep vite`). Remove it with `pm2 delete <name>` and `pm2 save`. Do not start `npm run dev`, `npm run preview` or `vite` on the server again.
-2. **Run the check script** and send the output to Joey. It only reads; it changes nothing:
-   ```bash
-   cd /path/to/react-footballpicks
-   git pull
-   sudo sh scripts/check-server.sh > check.txt 2>&1
+What you do: send the old address to the new one, so old links and bookmarks keep working.
+1. In your openresty config, replace everything inside the `server` block for `footballpicks.jasetheace.com` with:
+   ```nginx
+   listen 443 ssl;
+   server_name footballpicks.jasetheace.com;
+   # keep your existing ssl_certificate and ssl_certificate_key lines here
+   return 301 https://footballpicks.ridgelineva.com$request_uri;
    ```
-3. **Clean or rebuild the machine.** The attackers could run any command as the user that ran Vite. A fresh OS install is the only way to be sure. If that's too much, at least:
-   - delete every `node_modules` folder and reinstall with `npm ci`
-   - delete every file the check script lists
-   - remove any SSH key in `~/.ssh/authorized_keys` you don't recognise
-4. **Change every password and key the server could read.** These should all be treated as stolen:
-   - **The Postgres password** for `footballusr`. Change it in Postgres, then in `backend/config/app.js` on the server only. Don't push it to GitHub, because this repo is public.
-   - **The session secret**, also in `backend/config/app.js`. Change it to any long random string.
-   - **GitHub tokens and SSH keys** stored on that machine.
-   - **Your Claude login**, if Claude Code was signed in on that machine. Sign out of all sessions on claude.ai, then sign in again.
-5. **Start the API again:** `pm2 restart football-picks-backend`. Then check that https://fpapi.jasetheace.com/api/check-session shows `{"authenticated":false}`.
+2. Test the config and reload:
+   ```bash
+   sudo openresty -t
+   sudo openresty -s reload
+   ```
+3. Open https://footballpicks.jasetheace.com. It should land on footballpicks.ridgelineva.com.
 
-## 2a. Option A: Joey hosts the website on Cloudflare (easiest)
+After that, your server only runs the API. Joey publishes website updates. You only redeploy when something in `backend/` changes.
 
-The website is just files, so Cloudflare can serve it for free. Your API and database stay on your server, exactly as they are now.
-
-What you do:
-1. Sign in at https://dash.cloudflare.com, open the account that has `jasetheace.com`, and go to **Manage Account → Members → Invite**.
-2. Invite `joey@jhdesai.com` as an Administrator.
-
-What Joey does (about 10 minutes):
-- Points `footballpicks.jasetheace.com` at Cloudflare.
-- Publishes the website, and publishes it again whenever it changes.
-
-After that, your server only runs the API (`fpapi.jasetheace.com`). You can delete the `footballpicks.jasetheace.com` block from your openresty config. You only redeploy when something in `backend/` changes.
-
-## 2b. Option B: serve the built website from your own server
+## Option B: serve the built website from your own server
 
 This turns the website into plain files that openresty hands out. No Vite program runs.
 
-1. Build the website:
+1. Make sure nothing runs Vite. Check `pm2 list`. If a dev-server entry is there, run `pm2 delete <name>`, then `pm2 save`.
+2. Build the website:
    ```bash
    cd /path/to/react-footballpicks
    git pull
    cd football-picks-app
-   rm -rf node_modules
    npm ci
    npm run build
    ```
    This creates the `football-picks-app/dist/` folder.
-2. In your openresty config, find the `server` block for `footballpicks.jasetheace.com`. Replace its `location /` block, the one with `proxy_pass` to port 5173, with:
+3. In your openresty config, find the `server` block for `footballpicks.jasetheace.com`. Replace its `location /` block, the one with `proxy_pass` to port 5173, with:
    ```nginx
    root /path/to/react-footballpicks/football-picks-app/dist;
    index index.html;
@@ -62,12 +47,12 @@ This turns the website into plain files that openresty hands out. No Vite progra
    }
    ```
    Keep your existing `listen` and `ssl_certificate` lines. The README's "Configure Nginx / OpenResty" section has a full example.
-3. Test the config and reload:
+4. Test the config and reload:
    ```bash
    sudo openresty -t
    sudo openresty -s reload
    ```
-4. Check that it worked:
+5. Check that it worked:
    ```bash
    curl -s https://footballpicks.jasetheace.com/@vite/client | head -c 40
    ```

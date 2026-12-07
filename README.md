@@ -188,7 +188,7 @@ The frontend will run on `http://localhost:5173`. The dev server only listens on
 
 ## Linux Server Deployment
 
-> Bringing the site back after the December 2026 break-in? Start with [DEPLOY.md](DEPLOY.md).
+> Short version, including the option of hosting the website on Cloudflare: [DEPLOY.md](DEPLOY.md).
 
 ### 1. Server Requirements
 
