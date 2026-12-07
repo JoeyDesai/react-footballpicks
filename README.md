@@ -188,6 +188,8 @@ The frontend will run on `http://localhost:5173`. The dev server only listens on
 
 ## Linux Server Deployment
 
+> Short version, including the option of hosting the website on Cloudflare: [DEPLOY.md](DEPLOY.md).
+
 ### 1. Server Requirements
 
 - **Ubuntu 20.04+** or **CentOS 7+**

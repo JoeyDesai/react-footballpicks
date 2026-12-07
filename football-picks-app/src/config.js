@@ -71,9 +71,12 @@ const config = {
 
 // Helper function to get the appropriate backend URL based on environment
 export const getBackendUrl = () => {
-  return window.location.hostname === 'localhost' 
-    ? config.backend.localUrl 
-    : config.backend.serverUrl;
+  const host = window.location.hostname;
+  if (host === 'localhost') return config.backend.localUrl;
+  // Any other host (the Cloudflare test copy) calls its own /api proxy, because
+  // the API only accepts browser requests from footballpicks.jasetheace.com.
+  if (host !== 'footballpicks.jasetheace.com') return '';
+  return config.backend.serverUrl;
 };
 
 // Helper function to check if user is admin
