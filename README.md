@@ -34,7 +34,7 @@ A modern web application for NFL football picks competition built with React and
 ## Requirements
 
 ### System Requirements
-- **Node.js** (v18 or higher)
+- **Node.js** (v20.19+ or v22.12+; Vite 7 needs it to build the frontend)
 - **npm** or **yarn**
 - **PostgreSQL** (v12 or higher)
 - **PHP** (v7.4+ for update scripts)
@@ -178,7 +178,7 @@ npm install
 npm run dev
 ```
 
-The frontend will run on `http://localhost:5173`
+The frontend will run on `http://localhost:5173`. The dev server only listens on `localhost` and is for your own machine only; never expose it to a network or the internet (see "Never run the Vite dev server in production" below).
 
 ### 5. Access the Application
 
@@ -191,7 +191,7 @@ The frontend will run on `http://localhost:5173`
 ### 1. Server Requirements
 
 - **Ubuntu 20.04+** or **CentOS 7+**
-- **Node.js 18+**
+- **Node.js 22** (20.19+ also works)
 - **PostgreSQL 12+**
 - **Nginx** (for reverse proxy)
 - **PM2** (for process management)
@@ -206,7 +206,7 @@ The frontend will run on `http://localhost:5173`
 sudo apt update && sudo apt upgrade -y
 
 # Install Node.js
-curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 sudo apt-get install -y nodejs
 
 # Install PostgreSQL
@@ -225,7 +225,7 @@ sudo npm install -g pm2
 #### CentOS/RHEL:
 ```bash
 # Install Node.js
-curl -fsSL https://rpm.nodesource.com/setup_18.x | sudo bash -
+curl -fsSL https://rpm.nodesource.com/setup_22.x | sudo bash -
 sudo yum install -y nodejs
 
 # Install PostgreSQL
@@ -261,17 +261,40 @@ GRANT ALL PRIVILEGES ON DATABASE football TO footballusr;
 
 ```bash
 # Clone repository
-git clone <repository-url>
-cd React\ Football\ Picks
+git clone https://github.com/JoeyDesai/react-footballpicks.git
+cd react-footballpicks
 
 # Install backend dependencies
 cd backend
-npm install --production
+npm ci --omit=dev
 
-# Install frontend dependencies
+# Install frontend dependencies exactly as locked, then build the static site
 cd ../football-picks-app
-npm install
+npm ci
 npm run build
+```
+
+`npm run build` writes the whole frontend to `football-picks-app/dist/`: an `index.html`, the JS/CSS in `dist/assets/`, the team logos in `dist/images/` and `manifest.json`. Those are plain files. nginx/openresty serves them directly (step 6), and no Node process runs for the frontend.
+
+#### Never run the Vite dev server in production
+
+Do **not** run `npm run dev`, `npm run preview`, `npx vite` or `npx vite preview` on the server, and never point nginx/openresty at port 5173 or 4173. The Vite dev server is a development tool that can read files on the machine it runs on. In December 2026 this site's frontend was served by an internet-facing Vite dev server, and attackers used a Vite vulnerability (GHSA-p4f5-76q4-ffq7) to take over the server. For the same reason, `vite.config.js` no longer sets `host: '0.0.0.0'` or `allowedHosts: true`. Do not add them back.
+
+#### Redeploying after an update
+
+```bash
+cd /path/to/react-footballpicks
+git pull
+
+# Frontend: rebuild the static files. nginx picks up the new dist/ right away.
+cd football-picks-app
+npm ci
+npm run build
+
+# Backend: only needed when files in backend/ changed
+cd ../backend
+npm ci --omit=dev
+pm2 restart football-picks-backend
 ```
 
 ### 5. Configuration Changes for Deployment
@@ -288,12 +311,9 @@ database: {
   ssl: { rejectUnauthorized: false } // Enable for production
 }
 
-// Update CORS origins for your domain
+// CORS: the exact origin the frontend is served from (see step 6)
 cors: {
-  origins: [
-    'http://your-domain.com',
-    'https://your-domain.com'
-  ],
+  origins: ['https://footballpicks.jasetheace.com'],
   credentials: true
 }
 
@@ -339,8 +359,8 @@ $CurYear = 2026;
 // Update backend server URL
 backend: {
   localUrl: 'http://localhost:3001',
-  serverUrl: 'http://your-domain.com:3001', // Update this
-  port: 3001
+  serverUrl: 'https://fpapi.jasetheace.com', // the backend's public URL (step 6)
+  port: 443
 }
 
 // Update admin emails
@@ -349,45 +369,96 @@ admin: {
 }
 ```
 
-### 6. Configure Nginx
+### 6. Configure Nginx / OpenResty
 
-Create `/etc/nginx/sites-available/football-picks`:
+The site runs on two hostnames:
+
+- **`https://footballpicks.jasetheace.com`**: the React frontend, served as static files from `football-picks-app/dist/`.
+- **`https://fpapi.jasetheace.com`**: the Express backend on port 3001 (`backend.serverUrl` in `football-picks-app/src/config.js`).
+
+Keep the frontend at exactly `https://footballpicks.jasetheace.com`. The backend only accepts browser requests from that origin (`cors.origins` in `backend/config/app.js`, line 24). If the frontend moves to another hostname, port or `http://`, login and every API call fail. If you ever change the frontend's address, update that list too.
+
+Create `/etc/nginx/sites-available/football-picks` (with OpenResty, put the same `server` blocks in its config, usually under `/usr/local/openresty/nginx/conf/`):
 ```nginx
+# Frontend: static files only. Never proxy_pass this to Vite (port 5173 or 4173).
 server {
-    listen 80;
-    server_name your-domain.com;
+    listen 443 ssl;
+    server_name footballpicks.jasetheace.com;
+    # ssl_certificate / ssl_certificate_key: managed by Certbot (step 9)
 
-    # Frontend
+    root /path/to/react-footballpicks/football-picks-app/dist;
+    index index.html;
+
+    # Client-side routes such as /make-picks or /weekly-standings have no
+    # file on disk, so fall back to index.html and let React Router handle them
     location / {
-        root /path/to/React\ Football\ Picks/football-picks-app/dist;
         try_files $uri $uri/ /index.html;
     }
 
-    # Backend API
-    location /api {
-        proxy_pass http://localhost:3001;
+    # Built JS/CSS have a content hash in the filename, so they can be cached for good
+    location /assets/ {
+        try_files $uri =404;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    # index.html must not be cached, so a redeploy shows up on the next page load
+    location = /index.html {
+        add_header Cache-Control "no-cache";
+    }
+}
+
+# Backend API
+server {
+    listen 443 ssl;
+    server_name fpapi.jasetheace.com;
+    # ssl_certificate / ssl_certificate_key: managed by Certbot (step 9)
+
+    location / {
+        proxy_pass http://127.0.0.1:3001;
         proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection 'upgrade';
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_cache_bypass $http_upgrade;
     }
+}
 
-    # Static images
-    location /images {
-        root /path/to/React\ Football\ Picks/football-picks-app/dist;
-    }
+# Redirect plain HTTP to HTTPS for both hostnames
+server {
+    listen 80;
+    server_name footballpicks.jasetheace.com fpapi.jasetheace.com;
+    return 301 https://$host$request_uri;
 }
 ```
 
-Enable the site:
+The nginx worker user (`www-data` on Ubuntu, `nginx` on CentOS) needs read access to `dist/` and execute access on every parent folder.
+
+Enable the site and reload:
 ```bash
 sudo ln -s /etc/nginx/sites-available/football-picks /etc/nginx/sites-enabled/
 sudo nginx -t
-sudo systemctl restart nginx
+sudo systemctl reload nginx
+```
+
+With OpenResty, test and reload with `sudo openresty -t` and `sudo openresty -s reload` (or `sudo systemctl reload openresty`).
+
+If the OpenResty in front of the site is **Nginx Proxy Manager** (the web UI), it runs in Docker and cannot see `dist/` on the host by default. Serve `dist/` with a small static web server on the host instead, for example an `nginx:alpine` container with `dist/` mounted read-only and the `try_files $uri $uri/ /index.html;` fallback above, and point the `footballpicks.jasetheace.com` proxy host at that container. Nothing should forward to port 5173 or 4173.
+
+#### Check the deployment
+
+```bash
+# Should return the built index.html (look for /assets/index-<hash>.js)
+curl -s https://footballpicks.jasetheace.com/ | grep assets
+
+# A client-side route should also return index.html, not a 404
+curl -s -o /dev/null -w '%{http_code}\n' https://footballpicks.jasetheace.com/make-picks
+
+# This is a Vite dev server path. It must return index.html or 404, never JavaScript
+curl -s https://footballpicks.jasetheace.com/@vite/client | head -c 200
+
+# Nothing should be listening on the Vite ports
+sudo ss -ltnp | grep -E ':(5173|4173)\b' || echo "OK: no Vite server running"
 ```
 
 ### 7. Start Services with PM2
@@ -456,7 +527,7 @@ if (\$conn) {
 sudo apt install certbot python3-certbot-nginx
 
 # Get SSL certificate
-sudo certbot --nginx -d your-domain.com
+sudo certbot --nginx -d footballpicks.jasetheace.com -d fpapi.jasetheace.com
 
 # Auto-renewal
 sudo crontab -e
